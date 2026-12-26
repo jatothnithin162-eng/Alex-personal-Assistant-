@@ -1,0 +1,11 @@
+{
+  "name": "Alex Personal Assistant",
+  "short_name": "Alex",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#080a0f",
+  "theme_color": "#090b10",
+  "description": "Your voice-first everyday assistant.",
+  "icons": []
+}
