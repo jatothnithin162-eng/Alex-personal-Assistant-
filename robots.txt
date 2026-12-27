@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://jatothnithin162-eng.github.io/Alex-personal-Assistant-/sitemap.xml
