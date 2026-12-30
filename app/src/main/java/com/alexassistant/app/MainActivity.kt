@@ -31,6 +31,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var pendingMediaUri: Uri? = null
     private var pendingAvatarUri: Uri? = null
     private var pendingVoiceUri: Uri? = null
+    private var pendingEditVideoUri: Uri? = null
+    private var pendingEditReferenceUri: Uri? = null
     private lateinit var attachmentLabel: TextView
 
     // Regional dialects use the nearest Android speech locale until Alex has its own trained speech model.
@@ -257,7 +259,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showSettings() {
-        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools", "Personal Avatar & Voice Studio")
+        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools", "Personal Avatar & Voice Studio", "AI Video Editor")
         AlertDialog.Builder(this)
             .setTitle("Alex Settings")
             .setItems(items) { _, which ->
@@ -269,6 +271,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     4 -> showSimpleInfo("Reminders", "Reminder scheduling and notifications still need implementation.")
                     5 -> showLanguageTools()
                     6 -> showAvatarVoiceStudio()
+                    7 -> showVideoEditor()
                 }
             }
             .show()
@@ -397,6 +400,99 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         } else {
                             "Please save a photo, a voice recording and a video script before preparing your avatar video."
                         }
+                    }
+                }
+            }.show()
+    }
+
+    // Prompt-based video edit request builder. Rendering is performed only after a secure AI video backend is connected.
+    private fun showVideoEditor() {
+        val prefs = getSharedPreferences("alex-video-edit", MODE_PRIVATE)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(22, 6, 22, 0)
+        }
+        val instruction = EditText(this).apply {
+            hint = "Describe exactly what to change…\nExample: Change my shirt to a black suit, replace the background with a beach, keep my face and body unchanged."
+            minLines = 4
+            gravity = Gravity.TOP
+            setText(prefs.getString("last_instruction", ""))
+        }
+        val videoStatus = TextView(this).apply {
+            text = if (prefs.getString("source_video_uri", null).isNullOrBlank()) "No video selected"
+                else "A source video is saved in the edit workspace"
+            setTextColor(Color.DKGRAY)
+            textSize = 13f
+        }
+        val referenceStatus = TextView(this).apply {
+            text = if (prefs.getString("reference_image_uri", null).isNullOrBlank()) "No reference image selected (optional)"
+                else "A reference image is saved"
+            setTextColor(Color.DKGRAY)
+            textSize = 13f
+        }
+        layout.addView(Button(this).apply {
+            text = "Choose video to edit"
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "video/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                startActivityForResult(pick, 50)
+            }
+        })
+        layout.addView(videoStatus)
+        layout.addView(Button(this).apply {
+            text = "Choose reference photo (optional)"
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                startActivityForResult(pick, 51)
+            }
+        })
+        layout.addView(referenceStatus)
+        layout.addView(TextView(this).apply {
+            text = "You can request outfit, shoes, watch, accessories, background, lighting, subtitles and on-screen text changes. Describe what must stay unchanged too."
+            textSize = 12f
+            setTextColor(Color.DKGRAY)
+            setPadding(0, 8, 0, 8)
+        })
+        layout.addView(instruction)
+        AlertDialog.Builder(this)
+            .setTitle("Alex — AI Video Editor")
+            .setMessage("Choose a video and tell Alex the edits in your own words. Use only videos and reference images you own or have permission to edit.")
+            .setView(layout)
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Save edit request", null)
+            .setPositiveButton("Prepare changes", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        val text = instruction.text.toString().trim()
+                        prefs.edit().putString("last_instruction", text)
+                            .putString("source_video_uri", pendingEditVideoUri?.toString() ?: prefs.getString("source_video_uri", ""))
+                            .putString("reference_image_uri", pendingEditReferenceUri?.toString() ?: prefs.getString("reference_image_uri", ""))
+                            .apply()
+                        output.text = "Video edit instructions saved on this device. No video has been rendered."
+                        Toast.makeText(this, "Edit request saved", Toast.LENGTH_SHORT).show()
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val video = pendingEditVideoUri?.toString() ?: prefs.getString("source_video_uri", null)
+                        val text = instruction.text.toString().trim()
+                        if (video.isNullOrBlank() || text.isBlank()) {
+                            Toast.makeText(this, "Choose a video and describe the changes first.", Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        prefs.edit().putString("last_instruction", text)
+                            .putString("source_video_uri", video)
+                            .putString("reference_image_uri", pendingEditReferenceUri?.toString() ?: prefs.getString("reference_image_uri", ""))
+                            .putLong("request_created_at", System.currentTimeMillis())
+                            .putString("request_status", "Prepared — AI video editing backend not connected")
+                            .apply()
+                        output.text = "Your video edit request is prepared. Requested changes: $text. Actual rendering is waiting for the AI video editing backend."
                     }
                 }
             }.show()
@@ -764,6 +860,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val thumbnail = data?.extras?.get("data") as? android.graphics.Bitmap
                     output.text = if (thumbnail != null) "Camera photo captured. Camera image upload to Alex AI is not connected yet."
                         else "Camera capture finished, but no photo was returned."
+                }
+                50 -> data?.data?.let { uri ->
+                    try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    pendingEditVideoUri = uri
+                    getSharedPreferences("alex-video-edit", MODE_PRIVATE).edit().putString("source_video_uri", uri.toString()).apply()
+                    output.text = "Source video selected for the AI Video Editor."
+                }
+                51 -> data?.data?.let { uri ->
+                    try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    pendingEditReferenceUri = uri
+                    getSharedPreferences("alex-video-edit", MODE_PRIVATE).edit().putString("reference_image_uri", uri.toString()).apply()
+                    output.text = "Reference photo selected for the video edit."
                 }
                 48 -> data?.data?.let { uri ->
                     try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
