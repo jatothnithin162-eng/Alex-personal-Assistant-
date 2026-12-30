@@ -259,7 +259,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showSettings() {
-        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools", "Personal Avatar & Voice Studio", "AI Video Editor")
+        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools", "Personal Avatar & Voice Studio", "AI Video Editor", "AI Content Creator")
         AlertDialog.Builder(this)
             .setTitle("Alex Settings")
             .setItems(items) { _, which ->
@@ -272,6 +272,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     5 -> showLanguageTools()
                     6 -> showAvatarVoiceStudio()
                     7 -> showVideoEditor()
+                    8 -> showContentCreator()
                 }
             }
             .show()
@@ -308,6 +309,119 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     1 -> showLanguageLab()
                     2 -> showMediaQueue()
                     3 -> exportLanguageDataset()
+                }
+            }.show()
+    }
+
+    // Content creation planner. Requests are saved locally; rendering and social publishing need provider/API backends and user authorization.
+    private fun showContentCreator() {
+        val prefs = getSharedPreferences("alex-content-creator", MODE_PRIVATE)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(22, 6, 22, 0)
+        }
+        val type = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("Interview", "Two-person conversation", "Podcast", "Advertisement", "Product promotion", "Educational video", "Social-media reel"))
+            setSelection(prefs.getInt("content_type", 0).coerceIn(0, 6))
+        }
+        val topic = EditText(this).apply {
+            hint = "Topic / product / campaign"
+            setText(prefs.getString("topic", ""))
+        }
+        val roles = EditText(this).apply {
+            hint = "Avatar roles (e.g. Host and AI guest)"
+            setText(prefs.getString("roles", "Host and guest"))
+        }
+        val script = EditText(this).apply {
+            hint = "Script or conversation instructions"
+            minLines = 3
+            setText(prefs.getString("script", ""))
+        }
+        val languageChoice = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("English", "Telugu", "Hindi", "Other / specify in instructions"))
+            setSelection(prefs.getInt("language", 0).coerceIn(0, 3))
+        }
+        val style = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("Natural", "Friendly", "Professional", "Energetic", "Emotional"))
+            setSelection(prefs.getInt("style", 0).coerceIn(0, 4))
+        }
+        val platforms = EditText(this).apply {
+            hint = "Platforms (YouTube, Instagram, Facebook, TikTok...)"
+            setText(prefs.getString("platforms", "YouTube, Instagram"))
+        }
+        val consent = CheckBox(this).apply {
+            text = "I own or have permission to use the selected avatar, voice, music and media."
+            isChecked = prefs.getBoolean("consent", false)
+        }
+        val status = TextView(this).apply {
+            text = "Create a production brief for an AI video. Generation and direct social posting are not connected yet."
+            setTextColor(Color.DKGRAY)
+            textSize = 13f
+            setPadding(0, 10, 0, 8)
+        }
+        listOf<TextView>().forEach { }
+        layout.addView(TextView(this).apply { text = "Content type"; setTextColor(Color.DKGRAY) })
+        layout.addView(type)
+        layout.addView(topic)
+        layout.addView(roles)
+        layout.addView(TextView(this).apply { text = "Language"; setTextColor(Color.DKGRAY) })
+        layout.addView(languageChoice)
+        layout.addView(TextView(this).apply { text = "Voice / delivery style"; setTextColor(Color.DKGRAY) })
+        layout.addView(style)
+        layout.addView(script)
+        layout.addView(platforms)
+        layout.addView(consent)
+        layout.addView(status)
+        AlertDialog.Builder(this)
+            .setTitle("Alex AI Content Creator")
+            .setMessage("Plan interviews, avatar conversations, podcasts, advertisements and social videos.")
+            .setView(layout)
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Save plan", null)
+            .setPositiveButton("Prepare creation brief", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    fun savePlan() {
+                        prefs.edit()
+                            .putInt("content_type", type.selectedItemPosition)
+                            .putString("topic", topic.text.toString().trim())
+                            .putString("roles", roles.text.toString().trim())
+                            .putString("script", script.text.toString().trim())
+                            .putInt("language", languageChoice.selectedItemPosition)
+                            .putInt("style", style.selectedItemPosition)
+                            .putString("platforms", platforms.text.toString().trim())
+                            .putBoolean("consent", consent.isChecked)
+                            .putLong("updated_at", System.currentTimeMillis())
+                            .apply()
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        savePlan()
+                        output.text = "Content creation plan saved on this device. AI video generation and social publishing are not connected yet."
+                        Toast.makeText(this, "Content plan saved", Toast.LENGTH_SHORT).show()
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        if (topic.text.toString().isBlank() || script.text.toString().isBlank()) {
+                            Toast.makeText(this, "Enter a topic and script or conversation instructions.", Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        savePlan()
+                        val brief = "ALEX AI CONTENT CREATION BRIEF\\n" +
+                            "Type: ${type.selectedItem}\\nTopic: ${topic.text}\\nAvatar roles: ${roles.text}\\n" +
+                            "Language: ${languageChoice.selectedItem}\\nDelivery: ${style.selectedItem}\\n" +
+                            "Script/instructions: ${script.text}\\nTarget platforms: ${platforms.text}\\n" +
+                            "Consent confirmed: ${consent.isChecked}\\n" +
+                            "Status: Brief prepared locally. AI rendering, voice/avatar generation and direct publishing require secure provider integrations."
+                        output.text = "Creation brief prepared and saved. Connect an AI video backend and authorized social accounts to generate and publish."
+                        AlertDialog.Builder(this).setTitle("Creation brief").setMessage(brief)
+                            .setPositiveButton("Copy brief") { _, _ ->
+                                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Alex content brief", brief))
+                                Toast.makeText(this, "Brief copied", Toast.LENGTH_SHORT).show()
+                            }.setNegativeButton("Close", null).show()
+                    }
                 }
             }.show()
     }
