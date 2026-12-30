@@ -352,6 +352,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             hint = "Platforms (YouTube, Instagram, Facebook, TikTok...)"
             setText(prefs.getString("platforms", "YouTube, Instagram"))
         }
+        val aiProvider = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("Auto-select best connected AI", "OpenAI", "Google Gemini", "Anthropic Claude", "xAI Grok", "DeepSeek", "Other compatible API"))
+            setSelection(prefs.getInt("ai_provider", 0).coerceIn(0, 6))
+        }
+        val videoProvider = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("Auto-select video engine", "OpenAI video (if available)", "Google Veo (if available)", "Runway (if available)", "Pika (if available)", "Other video API"))
+            setSelection(prefs.getInt("video_provider", 0).coerceIn(0, 5))
+        }
+        val platformChoices = arrayOf("YouTube", "Instagram", "Facebook", "TikTok", "LinkedIn", "X")
+        val selectedPlatforms = prefs.getStringSet("selected_platforms", setOf("YouTube", "Instagram")) ?: setOf("YouTube", "Instagram")
+        val platformChecks = platformChoices.map { name ->
+            CheckBox(this).apply { text = name; isChecked = selectedPlatforms.contains(name) }
+        }
         val consent = CheckBox(this).apply {
             text = "I own or have permission to use the selected avatar, voice, music and media."
             isChecked = prefs.getBoolean("consent", false)
@@ -372,6 +387,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         layout.addView(TextView(this).apply { text = "Voice / delivery style"; setTextColor(Color.DKGRAY) })
         layout.addView(style)
         layout.addView(script)
+        layout.addView(TextView(this).apply { text = "AI assistant / script provider"; setTextColor(Color.DKGRAY) })
+        layout.addView(aiProvider)
+        layout.addView(TextView(this).apply { text = "Video generation provider"; setTextColor(Color.DKGRAY) })
+        layout.addView(videoProvider)
+        layout.addView(TextView(this).apply { text = "Publish destinations"; setTextColor(Color.DKGRAY) })
+        platformChecks.forEach { layout.addView(it) }
         layout.addView(platforms)
         layout.addView(consent)
         layout.addView(status)
@@ -393,6 +414,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                             .putInt("language", languageChoice.selectedItemPosition)
                             .putInt("style", style.selectedItemPosition)
                             .putString("platforms", platforms.text.toString().trim())
+                            .putInt("ai_provider", aiProvider.selectedItemPosition)
+                            .putInt("video_provider", videoProvider.selectedItemPosition)
+                            .putStringSet("selected_platforms", platformChecks.filter { it.isChecked }.map { it.text.toString() }.toSet())
                             .putBoolean("consent", consent.isChecked)
                             .putLong("updated_at", System.currentTimeMillis())
                             .apply()
@@ -411,8 +435,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         val brief = "ALEX AI CONTENT CREATION BRIEF\\n" +
                             "Type: ${type.selectedItem}\\nTopic: ${topic.text}\\nAvatar roles: ${roles.text}\\n" +
                             "Language: ${languageChoice.selectedItem}\\nDelivery: ${style.selectedItem}\\n" +
-                            "Script/instructions: ${script.text}\\nTarget platforms: ${platforms.text}\\n" +
-                            "Consent confirmed: ${consent.isChecked}\\n" +
+                            "Script/instructions: ${script.text}\\nAI provider: ${aiProvider.selectedItem}\\n" +
+                            "Video engine: ${videoProvider.selectedItem}\\nPublish destinations: ${platformChecks.filter { it.isChecked }.joinToString { it.text }}\\n" +
+                            "Additional platforms: ${platforms.text}\\nConsent confirmed: ${consent.isChecked}\\n" +
                             "Status: Brief prepared locally. AI rendering, voice/avatar generation and direct publishing require secure provider integrations."
                         output.text = "Creation brief prepared and saved. Connect an AI video backend and authorized social accounts to generate and publish."
                         AlertDialog.Builder(this).setTitle("Creation brief").setMessage(brief)
