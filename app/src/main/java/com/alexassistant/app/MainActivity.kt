@@ -2,6 +2,7 @@ package com.alexassistant.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -14,6 +15,7 @@ import android.widget.*
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import org.json.JSONObject
 import java.util.Locale
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
@@ -22,7 +24,26 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var output: TextView
     private lateinit var input: EditText
     private var ttsReady = false
-    private val languages = listOf("English" to "en-IN", "తెలుగు" to "te-IN", "हिन्दी" to "hi-IN")
+
+    // Regional dialects use the nearest Android speech locale until Alex has its own trained speech model.
+    private data class VoiceLanguage(val label: String, val locale: String, val note: String = "")
+    private val languages = listOf(
+        VoiceLanguage("English", "en-IN"),
+        VoiceLanguage("తెలుగు", "te-IN"),
+        VoiceLanguage("हिन्दी", "hi-IN"),
+        VoiceLanguage("தமிழ்", "ta-IN"),
+        VoiceLanguage("ಕನ್ನಡ", "kn-IN"),
+        VoiceLanguage("മലയാളം", "ml-IN"),
+        VoiceLanguage("मराठी", "mr-IN"),
+        VoiceLanguage("বাংলা", "bn-IN"),
+        VoiceLanguage("ગુજરાતી", "gu-IN"),
+        VoiceLanguage("ਪੰਜਾਬੀ", "pa-IN"),
+        VoiceLanguage("اردو", "ur-IN"),
+        VoiceLanguage("ଓଡ଼ିଆ", "or-IN"),
+        VoiceLanguage("संस्कृतम्", "hi-IN", "Uses Hindi speech services where Sanskrit is unavailable"),
+        VoiceLanguage("Banjara / Lambadi (local training)", "te-IN", "Community phrase training; Telugu speech-service fallback"),
+        VoiceLanguage("Warangal Telugu dialect (local training)", "te-IN", "Community phrase training with Telugu speech services")
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,7 +53,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(24, 42, 24, 24)
+            setPadding(24, 34, 24, 24)
             setBackgroundColor(Color.rgb(8, 10, 15))
         }
         val logo = TextView(this).apply {
@@ -41,36 +62,41 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 intArrayOf(Color.rgb(53, 68, 88), Color.rgb(14, 19, 28))).apply { cornerRadius = 36f }
         }
-        root.addView(logo, LinearLayout.LayoutParams(92, 92).apply { bottomMargin = 22 })
+        root.addView(logo, LinearLayout.LayoutParams(92, 92).apply { bottomMargin = 18 })
         root.addView(TextView(this).apply { text = "ALEX"; textSize = 28f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE) })
-        root.addView(TextView(this).apply { text = "PERSONAL ASSISTANT"; textSize = 12f; letterSpacing = 0.18f; setTextColor(Color.LTGRAY) })
+        root.addView(TextView(this).apply { text = "MULTILINGUAL PERSONAL ASSISTANT"; textSize = 11f; letterSpacing = 0.12f; setTextColor(Color.LTGRAY) })
         language = Spinner(this)
-        language.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, languages.map { it.first })
-        language.setSelection(getSharedPreferences("alex-settings", MODE_PRIVATE).getInt("language_index", 0))
+        language.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, languages.map { it.label })
+        language.setSelection(getSharedPreferences("alex-settings", MODE_PRIVATE).getInt("language_index", 0).coerceIn(languages.indices))
         language.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
                 getSharedPreferences("alex-settings", MODE_PRIVATE).edit().putInt("language_index", position).apply()
                 applyVoiceLanguage()
+                val note = languages[position].note
+                if (note.isNotEmpty()) output.text = note
             }
         }
-        root.addView(language, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 54).apply { topMargin = 30; bottomMargin = 16 })
+        root.addView(language, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 54).apply { topMargin = 24; bottomMargin = 10 })
         output = TextView(this).apply {
-            text = "Hello! I’m Alex. How can I help?"; textSize = 18f; gravity = Gravity.CENTER
-            setTextColor(Color.rgb(220, 228, 239)); setPadding(12, 24, 12, 24)
+            text = "Hello! I’m Alex. Speak in your language or teach me a local phrase."
+            textSize = 17f; gravity = Gravity.CENTER
+            setTextColor(Color.rgb(220, 228, 239)); setPadding(12, 18, 12, 18)
         }
-        root.addView(output, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 130))
+        root.addView(output, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120))
         input = EditText(this).apply { hint = "Message Alex…"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); setSingleLine(true) }
         root.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 58))
         root.addView(Button(this).apply { text = "Send"; setOnClickListener { reply(input.text.toString()) } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 54))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
         root.addView(Button(this).apply { text = "🎙 Speak"; setOnClickListener { startListening() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 54))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
+        root.addView(Button(this).apply { text = "Teach Alex a local phrase"; setOnClickListener { showTeachPhraseDialog() } },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
         root.addView(Button(this).apply { text = "🔊 Read reply"; setOnClickListener { speakReply() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 54))
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
         root.addView(TextView(this).apply {
-            text = "Voice features use Android speech services. AI connection and advanced phone controls are the next development stages."
-            textSize = 12f; setTextColor(Color.GRAY); gravity = Gravity.CENTER; setPadding(8, 22, 8, 8)
+            text = "Choose a language above. Regional dialect learning saves your examples on this device. Speech and voice availability depends on the Android speech engine installed."
+            textSize = 11f; setTextColor(Color.GRAY); gravity = Gravity.CENTER; setPadding(8, 18, 8, 8)
         })
         setContentView(root)
     }
@@ -80,30 +106,69 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         applyVoiceLanguage()
     }
 
-    private fun selectedLanguage(): String = languages.getOrNull(language.selectedItemPosition)?.second ?: "en-IN"
+    private fun selectedVoice(): VoiceLanguage = languages.getOrNull(language.selectedItemPosition) ?: languages[0]
     private fun applyVoiceLanguage() {
-        if (ttsReady) tts.language = Locale.forLanguageTag(selectedLanguage())
+        if (ttsReady) {
+            val result = tts.setLanguage(Locale.forLanguageTag(selectedVoice().locale))
+            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                output.text = "This device has no installed voice for ${selectedVoice().label}. Install a compatible speech voice or choose another language."
+            }
+        }
     }
+
     private fun speakReply() {
         applyVoiceLanguage()
         if (ttsReady) tts.speak(output.text.toString(), TextToSpeech.QUEUE_FLUSH, null, "alex-reply")
     }
+
+    private fun phraseBook(): JSONObject {
+        val raw = getSharedPreferences("alex-local-language", MODE_PRIVATE).getString("phrases", "{}") ?: "{}"
+        return try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+    }
+
+    private fun showTeachPhraseDialog() {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 0) }
+        val phrase = EditText(this).apply { hint = "Local phrase (as you say it)" }
+        val meaning = EditText(this).apply { hint = "Meaning / response in a language Alex knows" }
+        layout.addView(phrase)
+        layout.addView(meaning)
+        AlertDialog.Builder(this)
+            .setTitle("Teach Alex your local language")
+            .setMessage("Add a phrase and its meaning. Alex saves it on this device and can use it when the phrase is recognized.")
+            .setView(layout)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save phrase") { _, _ ->
+                val p = phrase.text.toString().trim()
+                val m = meaning.text.toString().trim()
+                if (p.isNotEmpty() && m.isNotEmpty()) {
+                    val book = phraseBook()
+                    book.put(p.lowercase(Locale.ROOT), m)
+                    getSharedPreferences("alex-local-language", MODE_PRIVATE).edit().putString("phrases", book.toString()).apply()
+                    output.text = "Saved your phrase: $p"
+                } else output.text = "Please enter both the local phrase and its meaning."
+            }.show()
+    }
+
     private fun reply(raw: String) {
         val text = raw.trim()
         if (text.isEmpty()) return
-        val lower = text.lowercase()
+        val custom = phraseBook()
+        val trainedMeaning = custom.optString(text.lowercase(Locale.ROOT), "")
+        val lower = text.lowercase(Locale.ROOT)
         val answer = when {
+            trainedMeaning.isNotEmpty() -> trainedMeaning
             lower.startsWith("hi") || lower.startsWith("hello") || text.startsWith("హాయ్") ->
                 "Hello! I’m Alex. What would you like to do today?"
             lower.contains("time") -> "The time is " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date())
             lower.contains("date") || lower.contains("today") -> "Today is " + java.text.SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(java.util.Date())
             lower.contains("your name") -> "My name is Alex, your personal assistant."
-            else -> "I can respond to basic commands. The secure AI service will be connected in a later stage."
+            else -> "I heard: $text. Teach me this local phrase with its meaning using the Teach Alex button."
         }
         output.text = answer
         input.setText("")
         speakReply()
     }
+
     private fun startListening() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             output.text = "Speech recognition is not available on this device."; return
@@ -113,12 +178,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, selectedLanguage())
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Alex")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, selectedVoice().locale)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, selectedVoice().locale)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Alex in ${selectedVoice().label}")
         }
         try { startActivityForResult(intent, 42) }
         catch (_: Exception) { output.text = "Could not start voice recognition." }
     }
+
     @Deprecated("Android speech result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -127,6 +194,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (!spoken.isNullOrBlank()) { input.setText(spoken); reply(spoken) }
         }
     }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 41 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startListening()
+        else if (requestCode == 41) output.text = "Microphone permission is needed to speak with Alex."
+    }
+
     override fun onDestroy() {
         if (::tts.isInitialized) tts.shutdown()
         super.onDestroy()
