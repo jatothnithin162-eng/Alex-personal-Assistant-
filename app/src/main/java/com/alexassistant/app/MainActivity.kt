@@ -29,6 +29,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var emotion: Spinner
     private var ttsReady = false
     private var pendingMediaUri: Uri? = null
+    private lateinit var attachmentLabel: TextView
 
     // Regional dialects use the nearest Android speech locale until Alex has its own trained speech model.
     private data class VoiceLanguage(val label: String, val locale: String, val note: String = "")
@@ -163,6 +164,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 } else false
             }
         }
+        val plusButton = TextView(this).apply {
+            text = "+"
+            textSize = 30f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setOnClickListener { showAttachmentOptions() }
+        }
+        composer.addView(plusButton, LinearLayout.LayoutParams(42, 48))
         composer.addView(input, LinearLayout.LayoutParams(0, 54, 1f))
         val sendButton = TextView(this).apply {
             text = "➤"
@@ -180,11 +189,69 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setOnClickListener { startListening() }
         }
         composer.addView(micButton, LinearLayout.LayoutParams(48, 48))
+        attachmentLabel = TextView(this).apply {
+            text = ""
+            textSize = 12f
+            setTextColor(Color.rgb(174, 190, 210))
+            visibility = android.view.View.GONE
+            setPadding(12, 6, 12, 6)
+        }
+        root.addView(attachmentLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(composer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 64).apply {
             bottomMargin = 8
         })
 
         setContentView(root)
+    }
+
+    private fun showAttachmentOptions() {
+        val choices = arrayOf("Camera", "Photos", "Files", "Plugins")
+        AlertDialog.Builder(this).setTitle("Add to Alex").setItems(choices) { _, which ->
+            when (which) {
+                0 -> openCamera()
+                1 -> openPhotos()
+                2 -> openFiles()
+                3 -> showPlugins()
+            }
+        }.show()
+    }
+
+    private fun openCamera() {
+        val intent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+        try { startActivityForResult(intent, 45) }
+        catch (_: Exception) { Toast.makeText(this, "No camera app is available.", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun openPhotos() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, 46)
+    }
+
+    private fun openFiles() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*", "audio/*", "application/pdf", "text/*"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(intent, 47)
+    }
+
+    private fun showPlugins() {
+        AlertDialog.Builder(this).setTitle("Alex Plugins")
+            .setMessage("Plugin connections will appear here. Plugin account connections and AI tool hand-offs are not connected in this demo yet.")
+            .setPositiveButton("OK", null).show()
+    }
+
+    private fun setAttachment(uri: Uri, label: String) {
+        pendingMediaUri = uri
+        attachmentLabel.text = "Attached: " + label
+        attachmentLabel.visibility = android.view.View.VISIBLE
+        input.hint = "Ask Alex about this attachment…"
     }
 
     private fun showSettings() {
@@ -540,7 +607,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun reply(raw: String) {
         val text = raw.trim()
-        if (text.isEmpty()) return
+        if (text.isEmpty() && pendingMediaUri == null) return
+        if (pendingMediaUri != null) {
+            output.text = "Attachment selected. Alex's image/video understanding service is not connected yet, so this file has not been sent for AI analysis."
+            pendingMediaUri = null
+            attachmentLabel.visibility = android.view.View.GONE
+            input.hint = "Type to Alex…"
+            input.setText("")
+            return
+        }
         val custom = phraseBook()
         val trainedMeaning = custom.optString(text.lowercase(Locale.ROOT), "")
         val lower = text.lowercase(Locale.ROOT)
@@ -578,9 +653,33 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Deprecated("Android speech result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 43 && resultCode == RESULT_OK) {\n            data?.data?.let { uri ->\n                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }\n                pendingMediaUri = uri\n                output.text = "Source media attached to the next Lambadi dataset entry."\n            }\n        }\n        if (requestCode == 42 && resultCode == RESULT_OK) {
-            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!spoken.isNullOrBlank()) { input.setText(spoken); reply(spoken) }
+        if (resultCode == RESULT_OK) {
+            when (requestCode) {
+                43 -> data?.data?.let { uri ->
+                    try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    pendingMediaUri = uri
+                    output.text = "Source media attached to the next language dataset entry."
+                }
+                42 -> {
+                    val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+                    if (!spoken.isNullOrBlank()) { input.setText(spoken); reply(spoken) }
+                }
+                45 -> {
+                    val thumbnail = data?.extras?.get("data") as? android.graphics.Bitmap
+                    output.text = if (thumbnail != null) "Camera photo captured. Camera image upload to Alex AI is not connected yet."
+                        else "Camera capture finished, but no photo was returned."
+                }
+                46, 47 -> data?.data?.let { uri ->
+                    try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    val name = try {
+                        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) ?: "Selected file" else "Selected file"
+                        } ?: "Selected file"
+                    } catch (_: Exception) { "Selected file" }
+                    setAttachment(uri, name)
+                    output.text = "File attached. Add a message and press send when ready."
+                }
+            }
         }
     }
 
