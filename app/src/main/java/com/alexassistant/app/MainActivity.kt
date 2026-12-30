@@ -259,7 +259,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showSettings() {
-        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools", "Personal Avatar & Voice Studio", "AI Video Editor", "AI Content Creator")
+        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools", "Personal Avatar & Voice Studio", "AI Video Editor", "AI Content Creator", "Connect apps & AI services")
         AlertDialog.Builder(this)
             .setTitle("Alex Settings")
             .setItems(items) { _, which ->
@@ -273,8 +273,47 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     6 -> showAvatarVoiceStudio()
                     7 -> showVideoEditor()
                     8 -> showContentCreator()
+                    9 -> showConnections()
                 }
             }
+            .show()
+    }
+
+    // One place for voice-triggered and manual service connection requests.
+    // OAuth is intentionally not simulated: production connections require Alex's registered app IDs,
+    // exact callback URLs, backend token exchange, and provider review where applicable.
+    private fun showConnections() {
+        val services = arrayOf(
+            "ChatGPT / OpenAI", "Google Gemini", "YouTube", "Instagram",
+            "Facebook", "TikTok", "LinkedIn", "X"
+        )
+        val descriptions = arrayOf(
+            "AI chat and content generation",
+            "AI chat and content generation",
+            "YouTube channel access and video publishing",
+            "Instagram creator/business publishing where supported",
+            "Facebook Page publishing",
+            "TikTok publishing where approved",
+            "LinkedIn publishing",
+            "X publishing"
+        )
+        val prefs = getSharedPreferences("alex-connected-services", MODE_PRIVATE)
+        val states = services.map { name ->
+            if (prefs.getBoolean("connected_" + name, false)) "Connected" else "Not connected"
+        }
+        val rows = services.indices.map { i ->
+            services[i] + "  •  " + states[i] + "\\n" + descriptions[i]
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Connect apps & AI services")
+            .setItems(rows) { _, which ->
+                AlertDialog.Builder(this)
+                    .setTitle("Connect " + services[which])
+                    .setMessage("Alex's secure sign-in connection for this service is not configured yet. The app needs its official developer registration, OAuth client details and secure callback backend before it can open a real permission screen. Your password must only be entered on the provider's official sign-in page.")
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
+            .setPositiveButton("Close", null)
             .show()
     }
 
@@ -950,6 +989,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val custom = phraseBook()
         val trainedMeaning = custom.optString(text.lowercase(Locale.ROOT), "")
         val lower = text.lowercase(Locale.ROOT)
+        if (lower.startsWith("connect ") || lower.contains("connect my instagram") ||
+            lower.contains("connect instagram") || lower.contains("connect youtube") ||
+            lower.contains("connect chatgpt") || lower.contains("connect gemini") ||
+            lower.contains("connect facebook") || lower.contains("connect tiktok") ||
+            lower.contains("connect linkedin") || lower.contains("connect x")) {
+            output.text = "Opening Alex's connection center."
+            input.setText("")
+            showConnections()
+            speakReply()
+            return
+        }
         val answer = when {
             trainedMeaning.isNotEmpty() -> trainedMeaning
             lower.startsWith("hi") || lower.startsWith("hello") || text.startsWith("హాయ్") ->
