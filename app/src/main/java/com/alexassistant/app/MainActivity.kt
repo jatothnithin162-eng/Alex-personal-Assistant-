@@ -26,6 +26,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var language: Spinner
     private lateinit var output: TextView
     private lateinit var input: EditText
+    private lateinit var emotion: Spinner
     private var ttsReady = false
     private var pendingMediaUri: Uri? = null
 
@@ -82,6 +83,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
         root.addView(language, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 54).apply { topMargin = 24; bottomMargin = 10 })
+        root.addView(TextView(this).apply { text = "VOICE EXPRESSION"; textSize = 11f; setTextColor(Color.LTGRAY) })
+        emotion = Spinner(this)
+        val emotionStyles = listOf("Natural", "Warm & friendly", "Cheerful", "Calm", "Empathetic", "Sad", "Excited", "Serious")
+        emotion.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, emotionStyles)
+        emotion.setSelection(getSharedPreferences("alex-settings", MODE_PRIVATE).getInt("emotion_index", 0).coerceIn(emotionStyles.indices))
+        emotion.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                getSharedPreferences("alex-settings", MODE_PRIVATE).edit().putInt("emotion_index", position).apply()
+                applyVoiceExpression()
+            }
+        }
+        root.addView(emotion, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 50).apply { bottomMargin = 8 })
         output = TextView(this).apply {
             text = "Hello! I’m Alex. Speak in your language or teach me a local phrase."
             textSize = 17f; gravity = Gravity.CENTER
@@ -126,8 +140,25 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
     }
 
+    // Android basic TTS supports pitch and rate, not full emotional prosody.
+    // These presets are approximations until an expressive neural TTS backend is connected.
+    private fun applyVoiceExpression() {
+        if (!ttsReady || !::emotion.isInitialized) return
+        when (emotion.selectedItemPosition) {
+            1 -> { tts.setPitch(1.03f); tts.setSpeechRate(0.94f) }
+            2 -> { tts.setPitch(1.12f); tts.setSpeechRate(1.08f) }
+            3 -> { tts.setPitch(0.94f); tts.setSpeechRate(0.82f) }
+            4 -> { tts.setPitch(0.96f); tts.setSpeechRate(0.88f) }
+            5 -> { tts.setPitch(0.86f); tts.setSpeechRate(0.78f) }
+            6 -> { tts.setPitch(1.16f); tts.setSpeechRate(1.16f) }
+            7 -> { tts.setPitch(0.92f); tts.setSpeechRate(0.9f) }
+            else -> { tts.setPitch(1.0f); tts.setSpeechRate(1.0f) }
+        }
+    }
+
     private fun speakReply() {
         applyVoiceLanguage()
+        applyVoiceExpression()
         if (ttsReady) tts.speak(output.text.toString(), TextToSpeech.QUEUE_FLUSH, null, "alex-reply")
     }
 
