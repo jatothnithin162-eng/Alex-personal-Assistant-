@@ -46,6 +46,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(TextView(this).apply { text = "PERSONAL ASSISTANT"; textSize = 12f; letterSpacing = 0.18f; setTextColor(Color.LTGRAY) })
         language = Spinner(this)
         language.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, languages.map { it.first })
+        language.setSelection(getSharedPreferences("alex-settings", MODE_PRIVATE).getInt("language_index", 0))
+        language.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                getSharedPreferences("alex-settings", MODE_PRIVATE).edit().putInt("language_index", position).apply()
+                applyVoiceLanguage()
+            }
+        }
         root.addView(language, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 54).apply { topMargin = 30; bottomMargin = 16 })
         output = TextView(this).apply {
             text = "Hello! I’m Alex. How can I help?"; textSize = 18f; gravity = Gravity.CENTER
