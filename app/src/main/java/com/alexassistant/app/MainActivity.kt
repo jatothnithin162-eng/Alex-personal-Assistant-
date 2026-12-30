@@ -55,74 +55,193 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         window.statusBarColor = Color.rgb(8, 10, 15)
         window.navigationBarColor = Color.rgb(8, 10, 15)
         tts = TextToSpeech(this, this)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(24, 34, 24, 24)
+            setPadding(22, 18, 22, 18)
             setBackgroundColor(Color.rgb(8, 10, 15))
         }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val brand = TextView(this).apply {
+            text = "ALEX"
+            textSize = 20f
+            letterSpacing = 0.16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+        }
+        topBar.addView(brand, LinearLayout.LayoutParams(0, 48, 1f))
+        val settingsButton = TextView(this).apply {
+            text = "⚙"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(220, 228, 239))
+            setPadding(12, 4, 12, 4)
+            setOnClickListener { showSettings() }
+        }
+        topBar.addView(settingsButton, LinearLayout.LayoutParams(48, 48))
+        root.addView(topBar)
+
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        val welcome = TextView(this).apply {
+            text = "Welcome to Alex"
+            textSize = 27f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        }
+        center.addView(welcome)
+        center.addView(TextView(this).apply {
+            text = "Your personal assistant"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(157, 168, 184))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 34))
+
         val logo = TextView(this).apply {
-            text = "A"; textSize = 42f; gravity = Gravity.CENTER
-            setTextColor(Color.rgb(225, 233, 244)); typeface = Typeface.DEFAULT_BOLD
+            text = "A"
+            textSize = 48f
+            gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.rgb(232, 239, 249))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(53, 68, 88), Color.rgb(14, 19, 28))).apply { cornerRadius = 36f }
-        }
-        root.addView(logo, LinearLayout.LayoutParams(92, 92).apply { bottomMargin = 18 })
-        root.addView(TextView(this).apply { text = "ALEX"; textSize = 28f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE) })
-        root.addView(TextView(this).apply { text = "MULTILINGUAL PERSONAL ASSISTANT"; textSize = 11f; letterSpacing = 0.12f; setTextColor(Color.LTGRAY) })
-        language = Spinner(this)
-        language.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, languages.map { it.label })
-        language.setSelection(getSharedPreferences("alex-settings", MODE_PRIVATE).getInt("language_index", 0).coerceIn(languages.indices))
-        language.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                getSharedPreferences("alex-settings", MODE_PRIVATE).edit().putInt("language_index", position).apply()
-                applyVoiceLanguage()
-                val note = languages[position].note
-                if (note.isNotEmpty()) output.text = note
+                intArrayOf(Color.rgb(73, 91, 116), Color.rgb(16, 23, 34))).apply {
+                shape = GradientDrawable.OVAL
+                setStroke(2, Color.rgb(111, 132, 160))
             }
         }
-        root.addView(language, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 54).apply { topMargin = 24; bottomMargin = 10 })
-        root.addView(TextView(this).apply { text = "VOICE EXPRESSION"; textSize = 11f; setTextColor(Color.LTGRAY) })
-        emotion = Spinner(this)
-        val emotionStyles = listOf("Natural", "Warm & friendly", "Cheerful", "Calm", "Empathetic", "Sad", "Excited", "Serious")
-        emotion.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, emotionStyles)
-        emotion.setSelection(getSharedPreferences("alex-settings", MODE_PRIVATE).getInt("emotion_index", 0).coerceIn(emotionStyles.indices))
-        emotion.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                getSharedPreferences("alex-settings", MODE_PRIVATE).edit().putInt("emotion_index", position).apply()
-                applyVoiceExpression()
-            }
-        }
-        root.addView(emotion, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 50).apply { bottomMargin = 8 })
-        output = TextView(this).apply {
-            text = "Hello! I’m Alex. Speak in your language or teach me a local phrase."
-            textSize = 17f; gravity = Gravity.CENTER
-            setTextColor(Color.rgb(220, 228, 239)); setPadding(12, 18, 12, 18)
-        }
-        root.addView(output, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120))
-        input = EditText(this).apply { hint = "Message Alex…"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); setSingleLine(true) }
-        root.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 58))
-        root.addView(Button(this).apply { text = "Send"; setOnClickListener { reply(input.text.toString()) } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(Button(this).apply { text = "🎙 Speak"; setOnClickListener { startListening() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(Button(this).apply { text = "🌐 Learn from Media"; setOnClickListener { showMediaLearningDialog() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(Button(this).apply { text = "Community Language Lab"; setOnClickListener { showLanguageLab() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(Button(this).apply { text = "View learning queue"; setOnClickListener { showMediaQueue() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(Button(this).apply { text = "Export language dataset"; setOnClickListener { exportLanguageDataset() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(Button(this).apply { text = "🔊 Read reply"; setOnClickListener { speakReply() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(TextView(this).apply {
-            text = "Choose a language above. Regional dialect learning saves your examples on this device. Speech and voice availability depends on the Android speech engine installed."
-            textSize = 11f; setTextColor(Color.GRAY); gravity = Gravity.CENTER; setPadding(8, 18, 8, 8)
+        center.addView(logo, LinearLayout.LayoutParams(118, 118).apply {
+            topMargin = 34
+            bottomMargin = 24
+            gravity = Gravity.CENTER
         })
+        val status = TextView(this).apply {
+            text = "How can I help you?"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(205, 215, 229))
+        }
+        center.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 44))
+        output = TextView(this).apply {
+            text = "Say “Hey Alex” or type a message below."
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(145, 157, 174))
+            setPadding(8, 8, 8, 8)
+        }
+        center.addView(output, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 72))
+        root.addView(center, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val composer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(12, 6, 8, 6)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(25, 31, 42))
+                cornerRadius = 30f
+                setStroke(1, Color.rgb(58, 69, 86))
+            }
+        }
+        input = EditText(this).apply {
+            hint = "Type to Alex…"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(139, 150, 166))
+            textSize = 16f
+            singleLine = true
+            background = null
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
+                    reply(text.toString())
+                    true
+                } else false
+            }
+        }
+        composer.addView(input, LinearLayout.LayoutParams(0, 54, 1f))
+        val sendButton = TextView(this).apply {
+            text = "➤"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setOnClickListener { reply(input.text.toString()) }
+        }
+        composer.addView(sendButton, LinearLayout.LayoutParams(44, 48))
+        val micButton = TextView(this).apply {
+            text = "🎙"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setOnClickListener { startListening() }
+        }
+        composer.addView(micButton, LinearLayout.LayoutParams(48, 48))
+        root.addView(composer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 64).apply {
+            bottomMargin = 8
+        })
+
         setContentView(root)
+    }
+
+    private fun showSettings() {
+        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools")
+        AlertDialog.Builder(this)
+            .setTitle("Alex Settings")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showLanguageSettings()
+                    1 -> showEmotionSettings()
+                    2 -> showSimpleInfo("Chat", "Chat with Alex using text or voice from the main screen.")
+                    3 -> showSimpleInfo("Notes", "Notes will be available here. Voice note saving still needs implementation.")
+                    4 -> showSimpleInfo("Reminders", "Reminder scheduling and notifications still need implementation.")
+                    5 -> showLanguageTools()
+                }
+            }
+            .show()
+    }
+
+    private fun showLanguageSettings() {
+        val labels = languages.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Choose language")
+            .setSingleChoiceItems(labels, getSharedPreferences("alex-settings", MODE_PRIVATE)
+                .getInt("language_index", 0).coerceIn(languages.indices)) { dialog, which ->
+                getSharedPreferences("alex-settings", MODE_PRIVATE).edit().putInt("language_index", which).apply()
+                applyVoiceLanguage()
+                dialog.dismiss()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showEmotionSettings() {
+        val styles = arrayOf("Natural", "Warm & friendly", "Cheerful", "Calm", "Empathetic", "Sad", "Excited", "Serious")
+        AlertDialog.Builder(this).setTitle("Voice expression")
+            .setSingleChoiceItems(styles, getSharedPreferences("alex-settings", MODE_PRIVATE)
+                .getInt("emotion_index", 0).coerceIn(styles.indices)) { dialog, which ->
+                getSharedPreferences("alex-settings", MODE_PRIVATE).edit().putInt("emotion_index", which).apply()
+                // Keep the selected style in settings; the speech engine applies it before speaking.
+                dialog.dismiss()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun showLanguageTools() {
+        val items = arrayOf("Learn from media", "Community language lab", "View learning queue", "Export language dataset")
+        AlertDialog.Builder(this).setTitle("Language learning tools")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showMediaLearningDialog()
+                    1 -> showLanguageLab()
+                    2 -> showMediaQueue()
+                    3 -> exportLanguageDataset()
+                }
+            }.show()
+    }
+
+    private fun showSimpleInfo(title: String, message: String) {
+        AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setPositiveButton("OK", null).show()
     }
 
     override fun onInit(status: Int) {
