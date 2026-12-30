@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -24,6 +25,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var output: TextView
     private lateinit var input: EditText
     private var ttsReady = false
+    private var pendingMediaUri: Uri? = null
 
     // Regional dialects use the nearest Android speech locale until Alex has its own trained speech model.
     private data class VoiceLanguage(val label: String, val locale: String, val note: String = "")
@@ -90,7 +92,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
         root.addView(Button(this).apply { text = "🎙 Speak"; setOnClickListener { startListening() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(Button(this).apply { text = "Teach Alex a local phrase"; setOnClickListener { showTeachPhraseDialog() } },
+        root.addView(Button(this).apply { text = "🌐 Lambadi Language Lab"; setOnClickListener { showLanguageLab() } },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
+        root.addView(Button(this).apply { text = "Export language dataset"; setOnClickListener { exportLanguageDataset() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
         root.addView(Button(this).apply { text = "🔊 Read reply"; setOnClickListener { speakReply() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
@@ -124,6 +128,102 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun phraseBook(): JSONObject {
         val raw = getSharedPreferences("alex-local-language", MODE_PRIVATE).getString("phrases", "{}") ?: "{}"
         return try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+    }
+
+
+    // Community dataset collection. Entries stay on this device until the user exports them.
+    private fun languageEntries(): org.json.JSONArray {
+        val raw = getSharedPreferences("alex-lambadi-lab", MODE_PRIVATE).getString("entries", "[]") ?: "[]"
+        return try { org.json.JSONArray(raw) } catch (_: Exception) { org.json.JSONArray() }
+    }
+
+    private fun showLanguageLab() {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 4, 22, 0) }
+        val dialect = EditText(this).apply { hint = "Dialect / village (e.g. Lambadi spoken in …)" }
+        val word = EditText(this).apply { hint = "Lambadi word or sentence *" }
+        val telugu = EditText(this).apply { hint = "Meaning in Telugu *" }
+        val english = EditText(this).apply { hint = "Meaning in English (optional)" }
+        val example = EditText(this).apply { hint = "Example sentence / conversation context" }
+        val speaker = EditText(this).apply { hint = "Speaker / source (optional; get permission)" }
+        val notes = EditText(this).apply { hint = "Pronunciation or spelling notes" }
+        listOf(dialect, word, telugu, english, example, speaker, notes).forEach { layout.addView(it) }
+        val mediaLabel = TextView(this).apply {
+            text = "No audio/video selected. Attach a recording or song as source evidence."
+            setTextColor(Color.LTGRAY); textSize = 12f; setPadding(0, 12, 0, 8)
+        }
+        layout.addView(Button(this).apply {
+            text = "Attach audio or video"
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+                }
+                startActivityForResult(pick, 43)
+            }
+        })
+        layout.addView(mediaLabel)
+        pendingMediaUri = null
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Lambadi Language Lab")
+            .setMessage("Add verified words from native speakers. Attach only material you own or have permission to use.")
+            .setView(layout)
+            .setNegativeButton("Cancel") { _, _ -> pendingMediaUri = null }
+            .setPositiveButton("Save dataset entry", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val w = word.text.toString().trim()
+                val te = telugu.text.toString().trim()
+                if (w.isEmpty() || te.isEmpty()) {
+                    Toast.makeText(this, "Enter the Lambadi word and its Telugu meaning.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val entry = JSONObject().apply {
+                    put("dialect", dialect.text.toString().trim())
+                    put("word_or_sentence", w)
+                    put("meaning_telugu", te)
+                    put("meaning_english", english.text.toString().trim())
+                    put("example_context", example.text.toString().trim())
+                    put("speaker_or_source", speaker.text.toString().trim())
+                    put("pronunciation_notes", notes.text.toString().trim())
+                    put("media_uri", pendingMediaUri?.toString() ?: "")
+                    put("verification", "Needs native-speaker review")
+                    put("created_at", System.currentTimeMillis())
+                }
+                val entries = languageEntries()
+                entries.put(entry)
+                getSharedPreferences("alex-lambadi-lab", MODE_PRIVATE).edit().putString("entries", entries.toString()).apply()
+                // Keep exact phrase lookup available to the current local phrase responder.
+                val book = phraseBook()
+                book.put(w.lowercase(Locale.ROOT), te)
+                getSharedPreferences("alex-local-language", MODE_PRIVATE).edit().putString("phrases", book.toString()).apply()
+                output.text = "Saved dataset entry. Total entries: ${entries.length()}. Native-speaker verification is still required."
+                pendingMediaUri = null
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun exportLanguageDataset() {
+        val entries = languageEntries()
+        if (entries.length() == 0) {
+            Toast.makeText(this, "Add at least one Lambadi entry first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val payload = JSONObject().apply {
+            put("dataset_name", "Alex Community Lambadi Dataset")
+            put("version", 1)
+            put("notice", "Community-collected entries; verify with native speakers before model training.")
+            put("entries", entries)
+        }.toString(2)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_SUBJECT, "Alex Lambadi language dataset")
+            putExtra(Intent.EXTRA_TEXT, payload)
+        }
+        startActivity(Intent.createChooser(send, "Export Lambadi dataset"))
     }
 
     private fun showTeachPhraseDialog() {
@@ -189,7 +289,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     @Deprecated("Android speech result callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 42 && resultCode == RESULT_OK) {
+        if (requestCode == 43 && resultCode == RESULT_OK) {\n            data?.data?.let { uri ->\n                try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }\n                pendingMediaUri = uri\n                output.text = "Source media attached to the next Lambadi dataset entry."\n            }\n        }\n        if (requestCode == 42 && resultCode == RESULT_OK) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) { input.setText(spoken); reply(spoken) }
         }
