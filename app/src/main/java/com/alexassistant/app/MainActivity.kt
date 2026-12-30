@@ -5,6 +5,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
+import android.media.MediaMetadataRetriever
+import android.provider.OpenableColumns
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -92,7 +94,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
         root.addView(Button(this).apply { text = "🎙 Speak"; setOnClickListener { startListening() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
-        root.addView(Button(this).apply { text = "🌐 Lambadi Language Lab"; setOnClickListener { showLanguageLab() } },
+        root.addView(Button(this).apply { text = "🌐 Learn from Media"; setOnClickListener { showMediaLearningDialog() } },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
+        root.addView(Button(this).apply { text = "Community Language Lab"; setOnClickListener { showLanguageLab() } },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
+        root.addView(Button(this).apply { text = "View learning queue"; setOnClickListener { showMediaQueue() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
         root.addView(Button(this).apply { text = "Export language dataset"; setOnClickListener { exportLanguageDataset() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 52))
@@ -135,6 +141,138 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun languageEntries(): org.json.JSONArray {
         val raw = getSharedPreferences("alex-lambadi-lab", MODE_PRIVATE).getString("entries", "[]") ?: "[]"
         return try { org.json.JSONArray(raw) } catch (_: Exception) { org.json.JSONArray() }
+    }
+
+
+    // Media intake stores source, provenance and metadata. It does not itself train a model.
+    private fun mediaSources(): org.json.JSONArray {
+        val raw = getSharedPreferences("alex-media-learning", MODE_PRIVATE).getString("sources", "[]") ?: "[]"
+        return try { org.json.JSONArray(raw) } catch (_: Exception) { org.json.JSONArray() }
+    }
+
+    private fun showMediaLearningDialog() {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 4, 22, 0) }
+        val languageHint = EditText(this).apply { hint = "Language / dialect (or Auto-detect)" }
+        val sourceUrl = EditText(this).apply { hint = "Public video/audio URL (optional)" }
+        val permission = CheckBox(this).apply {
+            text = "I own this recording or have permission to use it for language research."
+            setTextColor(Color.DKGRAY)
+        }
+        layout.addView(languageHint)
+        layout.addView(sourceUrl)
+        layout.addView(Button(this).apply {
+            text = "Choose audio or video file"
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                startActivityForResult(pick, 44)
+            }
+        })
+        val selected = TextView(this).apply {
+            text = "Select a local file, or enter a source URL."
+            setTextColor(Color.LTGRAY); textSize = 12f; setPadding(0, 10, 0, 10)
+        }
+        layout.addView(selected)
+        layout.addView(permission)
+        pendingMediaUri = null
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Alex — Learn from Media")
+            .setMessage("Add a recording or source link for Alex's multilingual learning pipeline. Only submit material you are allowed to use.")
+            .setView(layout)
+            .setNegativeButton("Cancel") { _, _ -> pendingMediaUri = null }
+            .setPositiveButton("Add to learning queue", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val url = sourceUrl.text.toString().trim()
+                if (pendingMediaUri == null && url.isEmpty()) {
+                    Toast.makeText(this, "Choose a media file or enter a source URL.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if (!permission.isChecked) {
+                    Toast.makeText(this, "Confirm that you have permission to use this media.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val uri = pendingMediaUri
+                val details = JSONObject()
+                var fileName = ""
+                var mime = ""
+                var durationMs = -1L
+                var hasAudio = false
+                if (uri != null) {
+                    mime = contentResolver.getType(uri) ?: "unknown"
+                    fileName = try {
+                        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+                            if (cur.moveToFirst()) cur.getString(0) ?: "Selected media" else "Selected media"
+                        } ?: "Selected media"
+                    } catch (_: Exception) { "Selected media" }
+                    try {
+                        val retriever = MediaMetadataRetriever()
+                        retriever.setDataSource(this, uri)
+                        durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: -1L
+                        hasAudio = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+                        retriever.release()
+                    } catch (_: Exception) { }
+                }
+                details.put("id", "media-" + System.currentTimeMillis())
+                details.put("file_name", fileName)
+                details.put("mime_type", mime)
+                details.put("media_uri", uri?.toString() ?: "")
+                details.put("source_url", url)
+                details.put("language_hint", languageHint.text.toString().trim().ifEmpty { "Auto-detect" })
+                details.put("duration_ms", durationMs)
+                details.put("has_audio", hasAudio)
+                details.put("permission_confirmed", true)
+                details.put("stage", "Queued — transcription backend not connected")
+                details.put("created_at", System.currentTimeMillis())
+                val queue = mediaSources()
+                queue.put(details)
+                getSharedPreferences("alex-media-learning", MODE_PRIVATE).edit().putString("sources", queue.toString()).apply()
+                output.text = "Media added to Alex learning queue. Sources: " + queue.length() + ". Automatic transcription is waiting for the ASR backend."
+                pendingMediaUri = null
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showMediaQueue() {
+        val queue = mediaSources()
+        if (queue.length() == 0) {
+            AlertDialog.Builder(this).setTitle("Learning queue")
+                .setMessage("No media sources yet. Choose Learn from Media to add a recording.")
+                .setPositiveButton("OK", null).show()
+            return
+        }
+        val lines = (0 until queue.length()).mapNotNull { i ->
+            val item = queue.optJSONObject(i) ?: return@mapNotNull null
+            val name = item.optString("file_name").ifEmpty { item.optString("source_url", "Media source") }
+            (i + 1).toString() + ". " + name + "\nLanguage: " + item.optString("language_hint") +
+                "\nStatus: " + item.optString("stage")
+        }
+        AlertDialog.Builder(this).setTitle("Alex learning queue (" + queue.length() + ")")
+            .setMessage(lines.joinToString("\n\n"))
+            .setPositiveButton("Export queue") { _, _ -> exportMediaQueue() }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun exportMediaQueue() {
+        val payload = JSONObject().apply {
+            put("dataset_name", "Alex Universal Language Media Sources")
+            put("schema_version", 1)
+            put("notice", "Media source manifest only. It contains no transcription and does not train a model. Verify permissions and licensing before processing.")
+            put("sources", mediaSources())
+        }.toString(2)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_SUBJECT, "Alex language media source manifest")
+            putExtra(Intent.EXTRA_TEXT, payload)
+        }
+        startActivity(Intent.createChooser(send, "Export media queue"))
     }
 
     private fun showLanguageLab() {
