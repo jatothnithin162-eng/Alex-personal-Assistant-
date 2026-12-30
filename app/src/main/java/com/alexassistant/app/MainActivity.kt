@@ -262,8 +262,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     // Android basic TTS supports pitch and rate, not full emotional prosody.
     // These presets are approximations until an expressive neural TTS backend is connected.
     private fun applyVoiceExpression() {
-        if (!ttsReady || !::emotion.isInitialized) return
-        when (emotion.selectedItemPosition) {
+        if (!ttsReady) return
+        val selectedExpression = getSharedPreferences("alex-settings", MODE_PRIVATE).getInt("emotion_index", 0)
+        when (selectedExpression) {
             1 -> { tts.setPitch(1.03f); tts.setSpeechRate(0.94f) }
             2 -> { tts.setPitch(1.12f); tts.setSpeechRate(1.08f) }
             3 -> { tts.setPitch(0.94f); tts.setSpeechRate(0.82f) }
