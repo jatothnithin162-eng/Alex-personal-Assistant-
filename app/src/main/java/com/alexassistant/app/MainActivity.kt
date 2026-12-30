@@ -29,6 +29,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var emotion: Spinner
     private var ttsReady = false
     private var pendingMediaUri: Uri? = null
+    private var pendingAvatarUri: Uri? = null
+    private var pendingVoiceUri: Uri? = null
     private lateinit var attachmentLabel: TextView
 
     // Regional dialects use the nearest Android speech locale until Alex has its own trained speech model.
@@ -255,7 +257,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun showSettings() {
-        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools")
+        val items = arrayOf("Language", "Voice expression", "Chat", "Notes", "Reminders", "Language learning tools", "Personal Avatar & Voice Studio")
         AlertDialog.Builder(this)
             .setTitle("Alex Settings")
             .setItems(items) { _, which ->
@@ -266,6 +268,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     3 -> showSimpleInfo("Notes", "Notes will be available here. Voice note saving still needs implementation.")
                     4 -> showSimpleInfo("Reminders", "Reminder scheduling and notifications still need implementation.")
                     5 -> showLanguageTools()
+                    6 -> showAvatarVoiceStudio()
                 }
             }
             .show()
@@ -302,6 +305,99 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     1 -> showLanguageLab()
                     2 -> showMediaQueue()
                     3 -> exportLanguageDataset()
+                }
+            }.show()
+    }
+
+    // Personal avatar/voice profile is stored as app-private metadata plus user-selected media URIs.
+    // Actual voice cloning and avatar video rendering require a secure generation backend.
+    private fun showAvatarVoiceStudio() {
+        val prefs = getSharedPreferences("alex-avatar-profile", MODE_PRIVATE)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(22, 6, 22, 0)
+        }
+        val profileName = EditText(this).apply {
+            hint = "Profile name (e.g. My Avatar)"
+            setText(prefs.getString("profile_name", "My Avatar"))
+        }
+        val script = EditText(this).apply {
+            hint = "Video script or topic (e.g. Explain AI in Telugu)"
+            minLines = 2
+            setText(prefs.getString("last_video_prompt", ""))
+        }
+        val avatarStatus = TextView(this).apply {
+            text = if (prefs.getString("avatar_uri", null).isNullOrBlank()) "No personal photo selected"
+                else "Personal photo saved in this profile"
+            setTextColor(Color.DKGRAY)
+            textSize = 13f
+        }
+        val voiceStatus = TextView(this).apply {
+            text = if (prefs.getString("voice_uri", null).isNullOrBlank()) "No voice recording selected"
+                else "Voice recording saved in this profile"
+            setTextColor(Color.DKGRAY)
+            textSize = 13f
+        }
+        layout.addView(profileName)
+        layout.addView(Button(this).apply {
+            text = "Choose my photo"
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                startActivityForResult(pick, 48)
+            }
+        })
+        layout.addView(avatarStatus)
+        layout.addView(Button(this).apply {
+            text = "Choose my voice recording"
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                startActivityForResult(pick, 49)
+            }
+        })
+        layout.addView(voiceStatus)
+        layout.addView(script)
+        AlertDialog.Builder(this)
+            .setTitle("Personal Avatar & Voice Studio")
+            .setMessage("Save your own photo and a voice recording as a reusable profile. Use only your own likeness and voice, or material you have explicit permission to use.")
+            .setView(layout)
+            .setNegativeButton("Close", null)
+            .setNeutralButton("Save profile", null)
+            .setPositiveButton("Prepare avatar video", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        val name = profileName.text.toString().trim().ifEmpty { "My Avatar" }
+                        prefs.edit()
+                            .putString("profile_name", name)
+                            .putString("last_video_prompt", script.text.toString().trim())
+                            .apply()
+                        pendingAvatarUri?.let { prefs.edit().putString("avatar_uri", it.toString()).apply() }
+                        pendingVoiceUri?.let { prefs.edit().putString("voice_uri", it.toString()).apply() }
+                        output.text = "Saved '$name' profile on this device. Avatar rendering and voice cloning are not connected yet."
+                        Toast.makeText(this, "Avatar and voice profile saved", Toast.LENGTH_SHORT).show()
+                    }
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val name = profileName.text.toString().trim().ifEmpty { "My Avatar" }
+                        prefs.edit().putString("profile_name", name)
+                            .putString("last_video_prompt", script.text.toString().trim()).apply()
+                        pendingAvatarUri?.let { prefs.edit().putString("avatar_uri", it.toString()).apply() }
+                        pendingVoiceUri?.let { prefs.edit().putString("voice_uri", it.toString()).apply() }
+                        val hasPhoto = !prefs.getString("avatar_uri", null).isNullOrBlank()
+                        val hasVoice = !prefs.getString("voice_uri", null).isNullOrBlank()
+                        output.text = if (hasPhoto && hasVoice && script.text.isNotBlank()) {
+                            "Your avatar video request is prepared. Photo and voice profile are saved, but video generation is not connected yet."
+                        } else {
+                            "Please save a photo, a voice recording and a video script before preparing your avatar video."
+                        }
+                    }
                 }
             }.show()
     }
@@ -668,6 +764,18 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     val thumbnail = data?.extras?.get("data") as? android.graphics.Bitmap
                     output.text = if (thumbnail != null) "Camera photo captured. Camera image upload to Alex AI is not connected yet."
                         else "Camera capture finished, but no photo was returned."
+                }
+                48 -> data?.data?.let { uri ->
+                    try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    pendingAvatarUri = uri
+                    getSharedPreferences("alex-avatar-profile", MODE_PRIVATE).edit().putString("avatar_uri", uri.toString()).apply()
+                    output.text = "Your photo is selected for your personal avatar profile."
+                }
+                49 -> data?.data?.let { uri ->
+                    try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                    pendingVoiceUri = uri
+                    getSharedPreferences("alex-avatar-profile", MODE_PRIVATE).edit().putString("voice_uri", uri.toString()).apply()
+                    output.text = "Your voice recording is selected for your personal avatar profile."
                 }
                 46, 47 -> data?.data?.let { uri ->
                     try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
