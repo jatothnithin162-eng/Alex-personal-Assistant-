@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Check inline JavaScript and DOM IDs
+        run: node scripts/check-inline-js.mjs
       - name: Configure Pages
         uses: actions/configure-pages@v5
         with:
