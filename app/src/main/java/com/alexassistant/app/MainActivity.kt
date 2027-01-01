@@ -158,7 +158,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setTextColor(Color.WHITE)
             setHintTextColor(Color.rgb(139, 150, 166))
             textSize = 16f
-            singleLine = true
+            setSingleLine(true)
             background = null
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
             setOnEditorActionListener { _, actionId, _ ->
