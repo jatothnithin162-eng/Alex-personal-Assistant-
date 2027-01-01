@@ -19,10 +19,16 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import org.json.JSONObject
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.Query
 import java.util.Locale
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var tts: TextToSpeech
+    private lateinit var auth: FirebaseAuth
+    private lateinit var firestore: FirebaseFirestore
     private lateinit var language: Spinner
     private lateinit var output: TextView
     private lateinit var input: EditText
@@ -60,6 +66,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         window.statusBarColor = Color.rgb(8, 10, 15)
         window.navigationBarColor = Color.rgb(8, 10, 15)
         tts = TextToSpeech(this, this)
+        auth = FirebaseAuth.getInstance()
+        firestore = FirebaseFirestore.getInstance()
+        if (auth.currentUser == null) {
+            showAuthDialog(createAccount = false)
+            return
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -206,6 +218,56 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
 
         setContentView(root)
+        listenForCloudMessages()
+    }
+
+    private fun showAuthDialog(createAccount: Boolean) {
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 12, 28, 4) }
+        val emailField = EditText(this).apply { hint = "Email address"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS }
+        val passwordField = EditText(this).apply { hint = "Password (at least 6 characters)"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        panel.addView(emailField); panel.addView(passwordField)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (createAccount) "Create your Alex account" else "Sign in to Alex")
+            .setMessage("Your conversations are stored privately in your Firebase account.")
+            .setView(panel)
+            .setPositiveButton(if (createAccount) "Create account" else "Sign in", null)
+            .setNegativeButton(if (createAccount) "Back to sign in" else "Create account") { _, _ -> showAuthDialog(createAccount = !createAccount) }
+            .setCancelable(false).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val email = emailField.text.toString().trim()
+                val password = passwordField.text.toString()
+                if (email.isBlank() || password.length < 6) { Toast.makeText(this, "Enter a valid email and a password of at least 6 characters.", Toast.LENGTH_LONG).show(); return@setOnClickListener }
+                val task = if (createAccount) auth.createUserWithEmailAndPassword(email, password) else auth.signInWithEmailAndPassword(email, password)
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                task.addOnCompleteListener(this) { result ->
+                    if (result.isSuccessful) { Toast.makeText(this, "Alex account connected.", Toast.LENGTH_SHORT).show(); dialog.dismiss(); recreate() }
+                    else { dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true; Toast.makeText(this, result.exception?.localizedMessage ?: "Account sign-in failed.", Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveCloudMessage(role: String, message: String) {
+        val uid = auth.currentUser?.uid ?: return
+        val safeText = message.trim().take(12000)
+        if (safeText.isEmpty()) return
+        firestore.collection("users").document(uid).collection("messages")
+            .add(mapOf("role" to role, "text" to safeText, "createdAt" to FieldValue.serverTimestamp()))
+            .addOnFailureListener { Toast.makeText(this, "Cloud sync failed. Check internet and Firestore setup.", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun listenForCloudMessages() {
+        val uid = auth.currentUser?.uid ?: return
+        firestore.collection("users").document(uid).collection("messages")
+            .orderBy("createdAt", Query.Direction.DESCENDING).limit(1)
+            .addSnapshotListener(this) { snapshot, error ->
+                if (error != null) return@addSnapshotListener
+                val latest = snapshot?.documents?.firstOrNull() ?: return@addSnapshotListener
+                val latestText = latest.getString("text") ?: return@addSnapshotListener
+                if (output.text.isNullOrBlank() || output.text == "Say “Hey Alex” or type a message below.") output.text = latestText
+            }
     }
 
     private fun showAttachmentOptions() {
@@ -986,6 +1048,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             input.setText("")
             return
         }
+        saveCloudMessage("user", text)
         val custom = phraseBook()
         val trainedMeaning = custom.optString(text.lowercase(Locale.ROOT), "")
         val lower = text.lowercase(Locale.ROOT)
@@ -995,6 +1058,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             lower.contains("connect facebook") || lower.contains("connect tiktok") ||
             lower.contains("connect linkedin") || lower.contains("connect x")) {
             output.text = "Opening Alex's connection center."
+            saveCloudMessage("assistant", output.text.toString())
             input.setText("")
             showConnections()
             speakReply()
@@ -1010,6 +1074,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             else -> "I heard: $text. Teach me this local phrase with its meaning using the Teach Alex button."
         }
         output.text = answer
+        saveCloudMessage("assistant", answer)
         input.setText("")
         speakReply()
     }
