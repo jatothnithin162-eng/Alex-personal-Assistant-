@@ -249,6 +249,61 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         dialog.show()
     }
 
+    private fun showNotes() {
+        val prefs = getSharedPreferences("alex-notes", MODE_PRIVATE)
+        fun readNotes(): org.json.JSONArray = try { org.json.JSONArray(prefs.getString("items", "[]") ?: "[]") } catch (_: Exception) { org.json.JSONArray() }
+        fun render() {
+            val notes = readNotes()
+            val labels = Array(notes.length()) { i -> notes.optJSONObject(i)?.optString("text", "") ?: "" }
+            val builder = AlertDialog.Builder(this).setTitle("Alex Notes")
+            if (labels.isEmpty()) builder.setMessage("No notes yet. Tap Add note to create one.") else builder.setItems(labels) { _, which ->
+                AlertDialog.Builder(this).setTitle("Note").setMessage(labels[which])
+                    .setPositiveButton("Delete") { _, _ ->
+                        val updated = org.json.JSONArray()
+                        for (i in 0 until notes.length()) if (i != which) updated.put(notes.get(i))
+                        prefs.edit().putString("items", updated.toString()).apply(); render()
+                    }.setNegativeButton("Close", null).show()
+            }
+            builder.setPositiveButton("Add note") { _, _ ->
+                val field = EditText(this).apply { hint = "Write a note"; minLines = 3; gravity = Gravity.TOP }
+                AlertDialog.Builder(this).setTitle("New note").setView(field)
+                    .setPositiveButton("Save") { _, _ ->
+                        val value = field.text.toString().trim()
+                        if (value.isNotEmpty()) { val updated = readNotes(); updated.put(JSONObject().put("text", value).put("createdAt", System.currentTimeMillis())); prefs.edit().putString("items", updated.toString()).apply() }
+                        render()
+                    }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Close", null).show()
+        }
+        render()
+    }
+
+    private fun showReminders() {
+        val prefs = getSharedPreferences("alex-reminders", MODE_PRIVATE)
+        fun readItems(): org.json.JSONArray = try { org.json.JSONArray(prefs.getString("items", "[]") ?: "[]") } catch (_: Exception) { org.json.JSONArray() }
+        fun render() {
+            val items = readItems()
+            val labels = Array(items.length()) { i -> val item = items.optJSONObject(i); (item?.optString("title") ?: "Reminder") + " — " + (item?.optString("when") ?: "") }
+            val builder = AlertDialog.Builder(this).setTitle("Alex Reminders")
+            if (labels.isEmpty()) builder.setMessage("No reminders yet. Tap Add reminder to create one.") else builder.setItems(labels) { _, which ->
+                AlertDialog.Builder(this).setTitle("Delete reminder?").setMessage(labels[which])
+                    .setPositiveButton("Delete") { _, _ -> val updated = org.json.JSONArray(); for (i in 0 until items.length()) if (i != which) updated.put(items.get(i)); prefs.edit().putString("items", updated.toString()).apply(); render() }
+                    .setNegativeButton("Keep", null).show()
+            }
+            builder.setPositiveButton("Add reminder") { _, _ ->
+                val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 4, 22, 0) }
+                val titleField = EditText(this).apply { hint = "Reminder title" }
+                val whenField = EditText(this).apply { hint = "Date and time" }
+                panel.addView(titleField); panel.addView(whenField)
+                AlertDialog.Builder(this).setTitle("New reminder").setView(panel)
+                    .setPositiveButton("Save") { _, _ ->
+                        val title = titleField.text.toString().trim(); val whenText = whenField.text.toString().trim()
+                        if (title.isNotEmpty() && whenText.isNotEmpty()) { val updated = readItems(); updated.put(JSONObject().put("title", title).put("when", whenText).put("createdAt", System.currentTimeMillis())); prefs.edit().putString("items", updated.toString()).apply(); Toast.makeText(this, "Reminder saved. Notifications are not scheduled yet.", Toast.LENGTH_LONG).show() }
+                        render()
+                    }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Close", null).show()
+        }
+        render()
+    }
     private fun saveCloudMessage(role: String, message: String) {
         val uid = auth.currentUser?.uid ?: return
         val safeText = message.trim().take(12000)
@@ -329,8 +384,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     0 -> showLanguageSettings()
                     1 -> showEmotionSettings()
                     2 -> showSimpleInfo("Chat", "Chat with Alex using text or voice from the main screen.")
-                    3 -> showSimpleInfo("Notes", "Notes will be available here. Voice note saving still needs implementation.")
-                    4 -> showSimpleInfo("Reminders", "Reminder scheduling and notifications still need implementation.")
+                    3 -> showNotes()
+                    4 -> showReminders()
                     5 -> showLanguageTools()
                     6 -> showAvatarVoiceStudio()
                     7 -> showVideoEditor()
