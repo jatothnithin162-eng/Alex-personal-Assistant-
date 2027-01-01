@@ -277,33 +277,129 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         render()
     }
 
+    private fun reminderAlarmId(item: JSONObject): Int =
+        (item.optLong("id", item.optLong("createdAt", 1L)) % Int.MAX_VALUE).toInt().coerceAtLeast(1)
+
+    private fun scheduleReminder(id: Int, title: String, triggerAt: Long) {
+        val alarmManager = getSystemService(ALARM_SERVICE) as android.app.AlarmManager
+        val intent = Intent(this, ReminderReceiver::class.java)
+            .putExtra(ReminderReceiver.EXTRA_TITLE, title)
+            .putExtra(ReminderReceiver.EXTRA_ID, id)
+        val pending = android.app.PendingIntent.getBroadcast(
+            this, id, intent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        alarmManager.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, triggerAt, pending)
+    }
+
+    private fun cancelReminder(item: JSONObject) {
+        val id = reminderAlarmId(item)
+        val intent = Intent(this, ReminderReceiver::class.java)
+        val pending = android.app.PendingIntent.getBroadcast(
+            this, id, intent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        (getSystemService(ALARM_SERVICE) as android.app.AlarmManager).cancel(pending)
+        pending.cancel()
+    }
+
     private fun showReminders() {
         val prefs = getSharedPreferences("alex-reminders", MODE_PRIVATE)
-        fun readItems(): org.json.JSONArray = try { org.json.JSONArray(prefs.getString("items", "[]") ?: "[]") } catch (_: Exception) { org.json.JSONArray() }
+        fun readItems(): org.json.JSONArray = try {
+            org.json.JSONArray(prefs.getString("items", "[]") ?: "[]")
+        } catch (_: Exception) { org.json.JSONArray() }
+
         fun render() {
             val items = readItems()
-            val labels = Array(items.length()) { i -> val item = items.optJSONObject(i); (item?.optString("title") ?: "Reminder") + " — " + (item?.optString("when") ?: "") }
+            val labels = Array(items.length()) { i ->
+                val item = items.optJSONObject(i)
+                val whenAt = item?.optLong("whenAt", 0L) ?: 0L
+                val whenText = if (whenAt > 0L)
+                    java.text.SimpleDateFormat("dd MMM yyyy, h:mm a", Locale.getDefault()).format(java.util.Date(whenAt))
+                else item?.optString("when", "") ?: ""
+                (item?.optString("title") ?: "Reminder") + " — " + whenText
+            }
             val builder = AlertDialog.Builder(this).setTitle("Alex Reminders")
-            if (labels.isEmpty()) builder.setMessage("No reminders yet. Tap Add reminder to create one.") else builder.setItems(labels) { _, which ->
-                AlertDialog.Builder(this).setTitle("Delete reminder?").setMessage(labels[which])
-                    .setPositiveButton("Delete") { _, _ -> val updated = org.json.JSONArray(); for (i in 0 until items.length()) if (i != which) updated.put(items.get(i)); prefs.edit().putString("items", updated.toString()).apply(); render() }
-                    .setNegativeButton("Keep", null).show()
+            if (labels.isEmpty()) builder.setMessage("No reminders yet. Tap Add reminder to create one.")
+            else builder.setItems(labels) { _, which ->
+                val selected = items.optJSONObject(which) ?: return@setItems
+                AlertDialog.Builder(this).setTitle("Delete reminder?")
+                    .setMessage(labels[which])
+                    .setPositiveButton("Delete") { _, _ ->
+                        cancelReminder(selected)
+                        val updated = org.json.JSONArray()
+                        for (i in 0 until items.length()) if (i != which) updated.put(items.get(i))
+                        prefs.edit().putString("items", updated.toString()).apply()
+                        render()
+                    }.setNegativeButton("Keep", null).show()
             }
             builder.setPositiveButton("Add reminder") { _, _ ->
-                val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(22, 4, 22, 0) }
+                val panel = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(22, 4, 22, 0)
+                }
                 val titleField = EditText(this).apply { hint = "Reminder title" }
-                val whenField = EditText(this).apply { hint = "Date and time" }
-                panel.addView(titleField); panel.addView(whenField)
+                val selectedTime = java.util.Calendar.getInstance().apply { add(java.util.Calendar.MINUTE, 5) }
+                val dateButton = Button(this).apply { text = "Date: " + java.text.SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(selectedTime.time) }
+                val timeButton = Button(this).apply { text = "Time: " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(selectedTime.time) }
+                dateButton.setOnClickListener {
+                    android.app.DatePickerDialog(this@MainActivity,
+                        { _, year, month, day ->
+                            selectedTime.set(java.util.Calendar.YEAR, year)
+                            selectedTime.set(java.util.Calendar.MONTH, month)
+                            selectedTime.set(java.util.Calendar.DAY_OF_MONTH, day)
+                            dateButton.text = "Date: " + java.text.SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(selectedTime.time)
+                        },
+                        selectedTime.get(java.util.Calendar.YEAR),
+                        selectedTime.get(java.util.Calendar.MONTH),
+                        selectedTime.get(java.util.Calendar.DAY_OF_MONTH)
+                    ).show()
+                }
+                timeButton.setOnClickListener {
+                    android.app.TimePickerDialog(this@MainActivity,
+                        { _, hour, minute ->
+                            selectedTime.set(java.util.Calendar.HOUR_OF_DAY, hour)
+                            selectedTime.set(java.util.Calendar.MINUTE, minute)
+                            selectedTime.set(java.util.Calendar.SECOND, 0)
+                            selectedTime.set(java.util.Calendar.MILLISECOND, 0)
+                            timeButton.text = "Time: " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(selectedTime.time)
+                        },
+                        selectedTime.get(java.util.Calendar.HOUR_OF_DAY),
+                        selectedTime.get(java.util.Calendar.MINUTE),
+                        false
+                    ).show()
+                }
+                panel.addView(titleField)
+                panel.addView(dateButton)
+                panel.addView(timeButton)
                 AlertDialog.Builder(this).setTitle("New reminder").setView(panel)
-                    .setPositiveButton("Save") { _, _ ->
-                        val title = titleField.text.toString().trim(); val whenText = whenField.text.toString().trim()
-                        if (title.isNotEmpty() && whenText.isNotEmpty()) { val updated = readItems(); updated.put(JSONObject().put("title", title).put("when", whenText).put("createdAt", System.currentTimeMillis())); prefs.edit().putString("items", updated.toString()).apply(); Toast.makeText(this, "Reminder saved. Notifications are not scheduled yet.", Toast.LENGTH_LONG).show() }
-                        render()
+                    .setPositiveButton("Schedule reminder") { _, _ ->
+                        val title = titleField.text.toString().trim()
+                        val triggerAt = selectedTime.timeInMillis
+                        if (title.isEmpty()) {
+                            Toast.makeText(this, "Enter a reminder title.", Toast.LENGTH_LONG).show()
+                        } else if (triggerAt <= System.currentTimeMillis()) {
+                            Toast.makeText(this, "Choose a future date and time.", Toast.LENGTH_LONG).show()
+                        } else {
+                            val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt().coerceAtLeast(1)
+                            val item = JSONObject().put("id", id).put("title", title)
+                                .put("whenAt", triggerAt).put("createdAt", System.currentTimeMillis())
+                            val updated = readItems().put(item)
+                            prefs.edit().putString("items", updated.toString()).apply()
+                            scheduleReminder(id, title, triggerAt)
+                            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 52)
+                            }
+                            Toast.makeText(this, "Reminder scheduled.", Toast.LENGTH_LONG).show()
+                            render()
+                        }
                     }.setNegativeButton("Cancel", null).show()
             }.setNegativeButton("Close", null).show()
         }
         render()
     }
+
     private fun saveCloudMessage(role: String, message: String) {
         val uid = auth.currentUser?.uid ?: return
         val safeText = message.trim().take(12000)
