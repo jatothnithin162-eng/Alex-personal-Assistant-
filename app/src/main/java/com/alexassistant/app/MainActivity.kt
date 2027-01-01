@@ -16,6 +16,8 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
 import android.graphics.Color
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import org.json.JSONObject
@@ -24,8 +26,11 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Query
 import java.util.Locale
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
+    private val ALEX_AI_BACKEND_URL = "https://alex-websites-and-apps.jatothnithin162.workers.dev"
     private lateinit var tts: TextToSpeech
     private lateinit var auth: FirebaseAuth
     private lateinit var firestore: FirebaseFirestore
@@ -1189,45 +1194,104 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun reply(raw: String) {
-        val text = raw.trim()
-        if (text.isEmpty() && pendingMediaUri == null) return
-        if (pendingMediaUri != null) {
-            output.text = "Attachment selected. Alex's image/video understanding service is not connected yet, so this file has not been sent for AI analysis."
-            pendingMediaUri = null
-            attachmentLabel.visibility = android.view.View.GONE
-            input.hint = "Type to Alex…"
-            input.setText("")
-            return
-        }
-        saveCloudMessage("user", text)
-        val custom = phraseBook()
-        val trainedMeaning = custom.optString(text.lowercase(Locale.ROOT), "")
-        val lower = text.lowercase(Locale.ROOT)
-        if (lower.startsWith("connect ") || lower.contains("connect my instagram") ||
-            lower.contains("connect instagram") || lower.contains("connect youtube") ||
-            lower.contains("connect chatgpt") || lower.contains("connect gemini") ||
-            lower.contains("connect facebook") || lower.contains("connect tiktok") ||
-            lower.contains("connect linkedin") || lower.contains("connect x")) {
-            output.text = "Opening Alex's connection center."
-            saveCloudMessage("assistant", output.text.toString())
-            input.setText("")
-            showConnections()
-            speakReply()
-            return
-        }
-        val answer = when {
-            trainedMeaning.isNotEmpty() -> trainedMeaning
-            lower.startsWith("hi") || lower.startsWith("hello") || text.startsWith("హాయ్") ->
-                "Hello! I’m Alex. What would you like to do today?"
-            lower.contains("time") -> "The time is " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date())
-            lower.contains("date") || lower.contains("today") -> "Today is " + java.text.SimpleDateFormat("dd MMMM yyyy", Locale.getDefault()).format(java.util.Date())
-            lower.contains("your name") -> "My name is Alex, your personal assistant."
-            else -> "I heard: $text. Teach me this local phrase with its meaning using the Teach Alex button."
-        }
-        output.text = answer
-        saveCloudMessage("assistant", answer)
+        val message = raw.trim()
+        val attachment = pendingMediaUri
+        if (message.isEmpty() && attachment == null) return
+        val historyPrefs = getSharedPreferences("alex-chat-history", MODE_PRIVATE)
+        val history = try { org.json.JSONArray(historyPrefs.getString("items", "[]") ?: "[]") }
+            catch (_: Exception) { org.json.JSONArray() }
+        val userText = if (message.isNotEmpty()) message else "Please analyze the attached image and describe what you can see."
+        history.put(JSONObject().put("role", "user").put("text", userText))
+        while (history.length() > 16) history.remove(0)
+        historyPrefs.edit().putString("items", history.toString()).apply()
+        saveCloudMessage("user", userText)
+        output.text = "Alex is thinking…"
         input.setText("")
-        speakReply()
+        attachmentLabel.visibility = android.view.View.GONE
+        input.hint = "Type to Alex…"
+        pendingMediaUri = null
+
+        val user = auth.currentUser
+        if (user == null) {
+            output.text = "Please sign in to Alex first."
+            return
+        }
+        val languageCode = if (selectedVoice().label.startsWith("Banjara")) "lmn-IN" else selectedVoice().locale
+        user.getIdToken(false).addOnSuccessListener { tokenResult ->
+            Thread {
+                var answer: String? = null
+                var failure: String? = null
+                try {
+                    val payload = JSONObject()
+                        .put("mode", "chat")
+                        .put("message", userText)
+                        .put("language", languageCode)
+                        .put("history", history)
+                    if (attachment != null) {
+                        val mime = contentResolver.getType(attachment) ?: ""
+                        if (mime.startsWith("image/")) {
+                            val bitmap = contentResolver.openInputStream(attachment)?.use { BitmapFactory.decodeStream(it) }
+                            if (bitmap != null) {
+                                val maxSide = 1280
+                                val scale = minOf(1f, maxSide.toFloat() / maxOf(bitmap.width, bitmap.height).toFloat())
+                                val resized = if (scale < 1f) BitmapFactory.createScaledBitmap(
+                                    bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
+                                    (bitmap.height * scale).toInt().coerceAtLeast(1), true
+                                ) else bitmap
+                                val bytes = java.io.ByteArrayOutputStream().use { stream ->
+                                    resized.compress(android.graphics.Bitmap.CompressFormat.JPEG, 76, stream)
+                                    stream.toByteArray()
+                                }
+                                if (resized !== bitmap) resized.recycle()
+                                bitmap.recycle()
+                                if (bytes.size > 1300000) throw IllegalStateException("Image is too large after compression. Choose a smaller image.")
+                                payload.put("screenImage", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                            } else throw IllegalStateException("Could not read the selected image.")
+                        } else {
+                            payload.put("message", userText + "\n\nAttached file: " + (contentResolver.getType(attachment) ?: "unknown file type") +
+                                ". Please explain what I can do with this file; do not claim you have opened its contents.")
+                        }
+                    }
+                    val connection = (URL(ALEX_AI_BACKEND_URL).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 20000
+                        readTimeout = 90000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        setRequestProperty("Authorization", "Bearer " + tokenResult.token)
+                    }
+                    try {
+                        connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                        val status = connection.responseCode
+                        val responseText = (if (status in 200..299) connection.inputStream else connection.errorStream)
+                            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                        val response = JSONObject(responseText)
+                        if (status !in 200..299) throw IllegalStateException(response.optString("error", "Alex AI request failed (HTTP $status)."))
+                        answer = response.optString("reply").takeIf { it.isNotBlank() }
+                            ?: throw IllegalStateException("Alex returned an empty response.")
+                    } finally {
+                        connection.disconnect()
+                    }
+                } catch (error: Exception) {
+                    failure = error.message ?: "Could not reach Alex AI backend. Check your internet connection."
+                }
+                runOnUiThread {
+                    val result = answer
+                    if (result != null) {
+                        output.text = result
+                        history.put(JSONObject().put("role", "assistant").put("text", result))
+                        while (history.length() > 16) history.remove(0)
+                        historyPrefs.edit().putString("items", history.toString()).apply()
+                        saveCloudMessage("assistant", result)
+                        speakReply()
+                    } else {
+                        output.text = failure ?: "Alex could not complete the request. Please try again."
+                    }
+                }
+            }.start()
+        }.addOnFailureListener { error ->
+            output.text = error.localizedMessage ?: "Could not authenticate with Alex AI backend."
+        }
     }
 
     private fun startListening() {
