@@ -14,7 +14,7 @@
 <section class="card"><h2>Project parts & planning</h2><div id="partsList" class="small">Frame · Wheels · Seat · Tank · Headlight</div><div class="row" style="margin-top:10px"><input id="partName" class="field" placeholder="Custom part name"><button id="addCustom">Add part</button></div><textarea id="plan" class="field" style="margin-top:9px;min-height:80px" placeholder="Describe your project, dimensions, materials or changes…"></textarea><button id="savePlan" class="primary" style="margin-top:8px">Save project plan</button></section>
 </div></main>
 <input id="imageFile" type="file" accept="image/*" hidden><input id="anyFile" type="file" hidden>
-<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script><script src="https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script><script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script>
 const $=id=>document.getElementById(id);let stream=null,recognition=null,lang=$('lang').value,parts=['Frame','Wheels','Seat','Tank','Headlight'];$('lang').onchange=()=>lang=$('lang').value;
 function say(t){if(!('speechSynthesis'in window))return;speechSynthesis.cancel();let u=new SpeechSynthesisUtterance(t);u.lang=lang;speechSynthesis.speak(u)}
